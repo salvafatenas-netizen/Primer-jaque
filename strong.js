@@ -190,11 +190,15 @@ export class Searcher {
     }
     // Jugada nula: si aun pasando el turno se está muy bien, no hace falta mirar más
     if (canNull && !check && depth >= 3 && beta < MATE - 1000 && pos.b.some(p => p * us > 1 && p * us < 6) && evaluate(pos) >= beta) {
-      const ep = pos.ep;
+      const ep = pos.ep, made = pos.stack.length;
       let s;
       pos.turn = -us; pos.ep = -1;
       try { s = -this.negamax(depth - 3, -beta, -beta + 1, ply + 1, false); }
-      finally { pos.turn = us; pos.ep = ep; }
+      finally {
+        // si el tiempo cortó la búsqueda, primero se deshace lo jugado después de pasar
+        while (pos.stack.length > made) pos.unmake();
+        pos.turn = us; pos.ep = ep;
+      }
       if (s >= beta) return beta;
     }
     const start = alpha;

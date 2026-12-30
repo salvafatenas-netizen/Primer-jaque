@@ -1,6 +1,6 @@
 # Primer Jaque
 
-App en español para aprender ajedrez: lecciones, ejercicios, rivales con ELO, reloj y partidas entre amigos por enlace.
+App en español para aprender ajedrez: lecciones, ejercicios, rivales con ELO, reloj, partidas entre amigos por enlace y revisión de cada partida.
 
 ## Créditos
 

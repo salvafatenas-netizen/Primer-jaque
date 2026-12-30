@@ -52,7 +52,7 @@ function freeze(game, turn) {
 }
 
 export function createPlay(ui) {
-  const { data, save, engine, analyst, board, home, stage, panel, promo, card, buttons, show, openStage, setSay, profeAnswer, toMove, targetsFrom, current, newToken, stale, mark, ai, friend } = ui;
+  const { data, save, engine, analyst, board, home, stage, panel, promo, card, buttons, show, openStage, setSay, profeAnswer, toMove, targetsFrom, current, newToken, stale, mark, ai, friend, reviewer } = ui;
   const column = document.querySelector('#boardcol');
   const top = document.querySelector('#topbar'), bottom = document.querySelector('#bottombar');
   const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -296,7 +296,12 @@ export function createPlay(ui) {
         line.textContent = `ELO ${game.after - game.delta} → ${game.after} (${signed(game.delta)})`;
         c.appendChild(line);
       }
-      const nodes = [c, buttons([['Revancha', () => setup(bot.id), true], ['Cambiar de rival', lobby]])];
+      const nodes = [c];
+      if (game.moves.length >= 2) {
+        const open = () => reviewer.open({ moves: game.moves, color: game.color, rival: bot.short, back: ['Partida', resumeGame] });
+        nodes.push(buttons([['Revisar partida', open, true]]));
+      }
+      nodes.push(buttons([['Revancha', () => setup(bot.id)], ['Cambiar de rival', lobby]]));
       if (feedback && feedback.kind !== 'great') nodes.push(card(feedback.kind, feedback.title, feedback.text));
       if (game.mistakes.length) {
         const review = card('', 'Para revisar', 'Toca una para intentarla de nuevo.');
@@ -312,7 +317,7 @@ export function createPlay(ui) {
         }
         review.appendChild(list);
         nodes.push(review);
-      } else if (game.moves.length > 6) nodes.push(card('good', 'Sin errores graves', 'El entrenador no encontró jugadas para corregir.'));
+      }
       return nodes;
     }
     function playPanel() {

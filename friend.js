@@ -10,7 +10,7 @@ const letter = color => (color > 0 ? 'w' : 'b');
 const validRoom = id => /^pj-[a-z2-9]{10}$/.test(id);
 
 export function createFriend(ui) {
-  const { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, newToken, stale, mark, lobby } = ui;
+  const { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, newToken, stale, mark, lobby, review } = ui;
   const column = document.querySelector('#boardcol');
   const top = document.querySelector('#topbar'), bottom = document.querySelector('#bottombar');
   // Dentro de Claude la página no puede conectarse con otros aparatos
@@ -408,8 +408,11 @@ export function createFriend(ui) {
         c.appendChild(buttons([['Aceptar', acceptRematch, true]]));
         nodes.push(c);
       }
+      if (s.moves.length >= 2) {
+        nodes.push(buttons([['Revisar partida', () => review.open({ moves: s.moves, color: s.color, rival: 'Tu amigo', back: ['Partida', enter] }), true]]));
+      }
       nodes.push(buttons([
-        [rematch === 'sent' ? 'Revancha pedida…' : 'Revancha', () => { if (rematch === 'received') return acceptRematch(); rematch = 'sent'; send({ t: 'rematch' }); render(); }, rematch !== 'received', !connected() || rematch === 'sent'],
+        [rematch === 'sent' ? 'Revancha pedida…' : 'Revancha', () => { if (rematch === 'received') return acceptRematch(); rematch = 'sent'; send({ t: 'rematch' }); render(); }, false, !connected() || rematch === 'sent'],
         ['Salir', leave],
       ]));
     } else if (asking) {

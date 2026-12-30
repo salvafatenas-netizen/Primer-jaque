@@ -6,6 +6,7 @@ import { LESSONS, CATEGORIES, LEVELS, PUZZLES } from './content.js';
 import { profeSvg, askProfe, errorText, facts } from './profe.js';
 import { createPlay, replay, outcome } from './play.js';
 import { createFriend } from './friend.js';
+import { createReview, probe } from './review.js';
 import { BOTS, botById, botMove } from './bots.js';
 import { FIRST_RATING } from './elo.js';
 
@@ -61,7 +62,7 @@ async function connectCloud() {
 }
 
 /* ---------- Motor en segundo plano ---------- */
-const local = { botMove, analyze, hint };
+const local = { botMove, analyze, hint, probe };
 function startEngine() {
   let worker = null, seq = 0;
   const pending = new Map();
@@ -390,8 +391,9 @@ function openPuzzle(id) {
 /* ---------- Jugar ---------- */
 const shared = { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, mark,
   newToken: () => ++token, stale: t => t !== token };
-const play = createPlay({ ...shared, data, save, engine, analyst, home, stage, panel, profeAnswer, ai, friend: () => friend });
-const friend = createFriend({ ...shared, lobby: () => play.lobby() });
+const review = createReview({ ...shared, engine, analyst });
+const play = createPlay({ ...shared, data, save, engine, analyst, home, stage, panel, profeAnswer, ai, reviewer: review, friend: () => friend });
+const friend = createFriend({ ...shared, review, lobby: () => play.lobby() });
 
 /* ---------- Profe Gambito ---------- */
 const chat = [];

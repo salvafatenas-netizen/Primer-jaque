@@ -76,6 +76,13 @@ export function createBoard(root) {
         banner.getBoundingClientRect();
         banner.classList.add('anim');
       }
+      const want = view.badge?.sq === name ? view.badge : null;
+      let dot = el.querySelector('.badge');
+      if (want) {
+        if (!dot) dot = el.appendChild(document.createElement('b'));
+        dot.className = `badge k-${want.kind}`;
+        dot.textContent = want.mark;
+      } else dot?.remove();
       el.classList.toggle('sel', name === selected);
       el.classList.toggle('target', targets.includes(name) || !!view.dots?.includes(name));
       el.classList.toggle('capture', (targets.includes(name) || !!view.dots?.includes(name)) && !!p);
