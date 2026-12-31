@@ -1,23 +1,29 @@
-// Jugar con un amigo: los dos aparatos se conectan entre sí, sin cuentas ni ELO.
+// Jugar con un amigo: cada aparato envía sus jugadas al otro, sin cuentas ni ELO.
 import { Pos, sqName, uci } from './engine.js';
 import { CLOCKS, formatClock } from './elo.js';
 import { pieceSvg } from './board.js';
 import { replay, canWin } from './play.js';
+import { openRelay } from './relay.js';
 
 const KEY = 'primer-jaque-amigo';
 const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
 const letter = color => (color > 0 ? 'w' : 'b');
 const validRoom = id => /^pj-[a-z2-9]{10}$/.test(id);
+const ALIVE = 12000;    // sin noticias por este tiempo, el otro está desconectado
+const NO_LINE = 'No logro conectarme. Revisa tu internet; sigo intentando.';
+const NO_FRIEND = 'No encuentro a tu amigo. Pídele que abra la app y la deje en pantalla; sigo intentando.';
 
 export function createFriend(ui) {
   const { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, newToken, stale, mark, lobby, review } = ui;
   const column = document.querySelector('#boardcol');
   const top = document.querySelector('#topbar'), bottom = document.querySelector('#bottombar');
   // Dentro de Claude la página no puede conectarse con otros aparatos
-  const available = !window.claude?.use && !!window.RTCPeerConnection;
+  const available = !window.claude?.use && !!window.WebSocket && !!window.crypto?.subtle;
 
   let s = null;           // la partida
-  let peer = null, conn = null, view = null, timer = 0, heard = 0, retry = 0;
+  let line = null, view = null, timer = 0;
+  let seen = 0, began = 0, sent = 0, was = false, synced = false;
+  let own = false;        // abrieron su propio enlace en este aparato
   let trouble = '';       // aviso de conexión
   let asking = '';        // 'resign' | 'leave'
   let offer = '';         // 'sent' | 'received'
@@ -27,8 +33,8 @@ export function createFriend(ui) {
 
   const save = () => { try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* sin almacenamiento */ } };
   const showing = () => view !== null && !stale(view);
-  const connected = () => !!conn?.open;
-  const send = msg => { if (connected()) conn.send({ ...msg, round: msg.round ?? s.round }); };
+  const connected = () => !!line?.online && Date.now() - seen < ALIVE;
+  const send = msg => line?.send({ side: s.role, key: s.role === 'guest' ? s.key : undefined, round: s.round, ...msg });
   const newClock = id => {
     const c = CLOCKS.find(c => c.id === id);
     return c?.secs ? { w: c.secs * 1000, b: c.secs * 1000, inc: c.inc * 1000 } : null;
@@ -70,74 +76,39 @@ export function createFriend(ui) {
   const addMove = u => s.moves.push(u);
 
   /* ---------- Conexión ---------- */
-  function loadLibrary() {
-    if (window.Peer) return Promise.resolve();
-    return new Promise((done, fail) => {
-      const tag = document.createElement('script');
-      tag.src = new URL('./peerjs.min.js', import.meta.url).href;
-      tag.onload = done;
-      tag.onerror = () => { tag.remove(); fail(new Error('sin biblioteca')); };
-      document.head.appendChild(tag);
-    });
-  }
   function disconnect() {
-    clearTimeout(retry);
-    const old = peer;
-    peer = conn = null;
-    old?.destroy();
+    line?.close();
+    line = null;
+    seen = 0;
+    was = synced = false;
   }
-  const later = (fn, ms) => { clearTimeout(retry); retry = setTimeout(fn, ms); };
-
-  async function connect() {
+  function connect() {
     if (!s) return;
     disconnect();
-    try { await loadLibrary(); } catch { trouble = 'No pude cargar la conexión. Revisa tu internet.'; render(); return later(connect, 4000); }
-    if (!s || peer) return;
-    const options = window.__peerOptions || {};
-    const mine = (peer = s.role === 'host' ? new window.Peer(s.room, options) : new window.Peer(options));
-    mine.on('open', () => { if (peer !== mine) return; trouble = ''; render(); if (s.role === 'guest') call(); });
-    mine.on('connection', c => { if (peer === mine && s.role === 'host') wire(c); });
-    mine.on('disconnected', () => setTimeout(() => { if (peer === mine && !mine.destroyed) mine.reconnect(); }, 1500));
-    mine.on('error', e => {
-      if (peer !== mine) return;
-      if (e.type === 'peer-unavailable') {
-        trouble = 'No encuentro a tu amigo. Pídele que abra la app y la deje en pantalla; sigo intentando.';
+    began = Date.now();
+    sent = 0;
+    trouble = '';
+    const mine = (line = openRelay(s.room, {
+      onMessage: msg => { if (line === mine && s && msg && typeof msg === 'object') receive(msg); },
+      onChange: () => {
+        if (line !== mine) return;
+        if (mine.online) { if (trouble === NO_LINE) trouble = ''; pulse(); }
         render();
-        return later(call, 3000);
-      }
-      trouble = 'Problema de conexión. Sigo intentando…';
-      render();
-      if (e.type !== 'webrtc') later(connect, 4000);
-    });
+      },
+    }));
   }
-  // El invitado llama al anfitrión
-  function call() {
-    if (!peer || peer.destroyed || peer.disconnected || connected()) return;
-    conn?.close();
-    wire(peer.connect(s.room, { reliable: true }));
-    later(() => { if (!connected()) call(); }, 8000);
+  // Cada pocos segundos: el invitado saluda hasta que le respondan; después, latidos
+  function pulse() {
+    if (!s || !line?.online) return;
+    sent = Date.now();
+    if (s.role === 'guest' && !connected()) return send({ t: 'hello', ...snapshot() });
+    if (!playing()) return;
+    send({ t: 'ping', ...position() });
+    // lo que aún no tiene respuesta se repite, por si el mensaje se perdió
+    if (offer === 'sent') send({ t: 'draw' });
+    if (rematch === 'sent') send({ t: 'rematch' });
   }
-  function wire(c) {
-    if (s.role === 'guest') conn = c;
-    c.on('open', () => {
-      if (s?.role !== 'guest' || conn !== c) return;
-      heard = Date.now();
-      trouble = '';
-      c.send({ t: 'hello', key: s.key, ...snapshot() });
-      render();
-    });
-    c.on('data', msg => { if (s && msg && typeof msg === 'object') receive(c, msg); });
-    c.on('close', () => { if (conn === c) lost(); });
-    c.on('error', () => { if (conn === c) lost(); });
-  }
-  function lost() {
-    const old = conn;
-    conn = null;
-    old?.close();
-    offer = rematch = '';
-    render();
-    if (s?.role === 'guest') later(call, 2000);
-  }
+  const position = () => ({ ply: s.moves.length, over: !!s.end });
   function snapshot() {
     const { pos } = game();
     const clock = s.clock && { w: left(1, pos.turn), b: left(-1, pos.turn) };
@@ -157,6 +128,7 @@ export function createFriend(ui) {
         pos.make(m);
       }
       s.moves = [...msg.moves];
+      offer = '';
       if (s.clock && msg.clock) {
         for (const k of ['w', 'b']) if (Number.isFinite(msg.clock[k])) s.clock[k] = Math.max(0, msg.clock[k]);
         s.since = s.moves.length ? Date.now() : null;
@@ -169,37 +141,65 @@ export function createFriend(ui) {
     save();
   }
 
-  function receive(c, msg) {
-    if (s.role === 'host' && msg.t === 'hello') {
+  function heard() {
+    seen = Date.now();
+    trouble = '';
+    own = false;
+  }
+
+  function receive(msg) {
+    // otra pestaña con mi mismo papel no es mi amigo
+    if (msg.side === s.role || !['host', 'guest'].includes(msg.side)) return;
+    if (s.role === 'host') {
       if (typeof msg.key !== 'string') return;
-      if (s.guest && s.guest !== msg.key) { c.send({ t: 'full' }); return setTimeout(() => c.close(), 500); }
-      const first = !s.guest;
-      s.guest = msg.key;
-      if (conn && conn !== c) conn.close();
-      conn = c;
-      heard = Date.now();
-      trouble = '';
-      merge(msg);
-      c.send({ t: 'welcome', color: -s.color, clockId: s.clockId, ...snapshot() });
-      save();
-      return first ? enter() : render();
-    }
-    if (c !== conn) return;
-    heard = Date.now();
-    // responder el latido funciona aunque la pestaña esté en segundo plano
-    if (msg.t === 'ping') return send({ t: 'pong' });
-    if (msg.t === 'welcome' && s.role === 'guest') {
-      const first = !s.joined;
-      if (first) {
-        if (![1, -1].includes(msg.color) || !CLOCKS.some(k => k.id === msg.clockId) || !Number.isInteger(msg.round)) return;
-        Object.assign(s, { joined: true, color: msg.color, clockId: msg.clockId, clock: newClock(msg.clockId), round: msg.round });
+      if (s.guest && s.guest !== msg.key) { if (msg.t === 'hello') send({ t: 'full', to: msg.key }); return; }
+      if (msg.t === 'hello') {
+        const first = !s.guest;
+        s.guest = msg.key;
+        heard();
+        was = true;
+        merge(msg);
+        send({ t: 'welcome', to: s.guest, color: -s.color, clockId: s.clockId, ...snapshot() });
+        save();
+        return first ? enter() : render();
       }
-      merge(msg);
-      save();
-      return first ? enter() : render();
+      if (!s.guest) return;
+    } else {
+      if (msg.t === 'welcome') {
+        if (msg.to !== s.key) return;
+        const first = !s.joined;
+        if (first) {
+          if (![1, -1].includes(msg.color) || !CLOCKS.some(k => k.id === msg.clockId) || !Number.isInteger(msg.round)) return;
+          Object.assign(s, { joined: true, color: msg.color, clockId: msg.clockId, clock: newClock(msg.clockId), round: msg.round });
+        }
+        heard();
+        was = true;
+        merge(msg);
+        save();
+        return first ? enter() : render();
+      }
+      if (msg.t === 'full') {
+        if (msg.to !== s.key || s.joined) return;
+        disconnect();
+        trouble = 'Esa partida ya tiene a sus dos jugadores.';
+        return render();
+      }
+      if (!s.joined) return;
     }
-    if (msg.t === 'full') { trouble = 'Esa partida ya tiene a sus dos jugadores.'; disconnect(); return render(); }
-    if (msg.t === 'bye') { trouble = 'Tu amigo salió de la partida.'; return lost(); }
+    if (msg.t === 'bye') { trouble = 'Tu amigo salió de la partida.'; seen = 0; was = synced = false; offer = rematch = ''; return render(); }
+
+    const back = !connected();
+    heard();
+    was = true;
+    if (msg.t === 'ping' || msg.t === 'pong') {
+      synced = msg.round === s.round && msg.ply === s.moves.length && msg.over === !!s.end;
+      // responder el latido funciona aunque la pestaña esté en segundo plano
+      if (msg.t === 'ping') {
+        send({ t: 'pong', ...position() });
+        if (!synced) send({ t: 'state', ...snapshot() });
+      }
+      return back ? render() : undefined;
+    }
     if (msg.t === 'sync') return send({ t: 'state', ...snapshot() });
     if (msg.t === 'state') { merge(msg); return render(); }
     if (msg.t === 'rematch-yes' && msg.round === s.round + 1) return reset(msg.round, -s.color);
@@ -220,11 +220,12 @@ export function createFriend(ui) {
     }
     if (msg.t === 'resign' && !over) return finish({ winner: s.color, by: 'resign' });
     if (msg.t === 'flag' && !over) return timeUp(-s.color);
-    if (msg.t === 'draw' && !over) { offer = 'received'; return render(); }
+    if (msg.t === 'draw' && !over && offer !== 'received') { offer = 'received'; return render(); }
     if (msg.t === 'draw-yes' && offer === 'sent' && !over) return finish({ winner: 0, by: 'agreed' });
     if (msg.t === 'draw-no') { offer = ''; return render(); }
     if (msg.t === 'rematch' && over) {
       if (rematch === 'sent' && s.role === 'host') return acceptRematch();
+      if (rematch === 'received') return;
       rematch = 'received';
       return render();
     }
@@ -237,27 +238,28 @@ export function createFriend(ui) {
   // Latido: detecta una conexión caída y vigila los relojes
   function beat() {
     if (!s) return;
-    if (connected()) {
-      if (Date.now() - (beat.sent || 0) > 3000) { beat.sent = Date.now(); send({ t: 'ping' }); }
-      if (Date.now() - heard > 15000) lost();
+    const now = Date.now(), live = connected();
+    if (now - sent > (s.role === 'guest' && !live ? 2000 : 3000)) pulse();
+    if (was && !live) { was = synced = false; offer = rematch = ''; render(); }
+    if (!live && !playing() && !trouble && line && now - began > 9000) {
+      trouble = !line.online ? NO_LINE : s.role === 'guest' ? NO_FRIEND : '';
+      if (trouble) render();
     }
-    if (s.joined || s.guest) {
-      const { pos } = game();
-      if (!result() && s.clock && s.since) {
-        if (pos.turn === s.color && left(s.color, pos.turn) <= 0) { send({ t: 'flag' }); timeUp(s.color); }
-        // Si el otro no avisa, se le da un margen; sin conexión no se decide nada
-        else if (connected() && pos.turn !== s.color && left(pos.turn, pos.turn) <= -15000) timeUp(pos.turn);
-        else paintClocks(pos);
-      }
+    if (!playing()) return;
+    const { pos } = game();
+    if (!result() && s.clock && s.since) {
+      if (pos.turn === s.color && left(s.color, pos.turn) <= 0) { send({ t: 'flag' }); timeUp(s.color); }
+      // Si el otro no avisa, se le da un margen; sin estar al día con él no se decide nada
+      else if (live && synced && pos.turn !== s.color && left(pos.turn, pos.turn) <= -15000) timeUp(pos.turn);
+      else paintClocks(pos);
     }
   }
   function startBeat() { clearInterval(timer); timer = setInterval(beat, 200); }
   document.addEventListener('visibilitychange', () => {
-    if (document.visibilityState !== 'visible' || !s || !peer) return;
-    heard = Date.now();
-    if (peer.destroyed) connect();
-    else if (peer.disconnected) peer.reconnect();
-    else if (s.role === 'guest' && !connected()) call();
+    if (document.visibilityState !== 'visible' || !s || !line) return;
+    synced = false;
+    sent = 0;
+    line.wake();
   });
 
   /* ---------- Pantallas ---------- */
@@ -269,13 +271,10 @@ export function createFriend(ui) {
       if (playing() && !result() && s.moves.length >= 2) send({ t: 'resign' });
       send({ t: 'bye' });
     }
-    const old = peer;
-    peer = conn = null;
-    clearTimeout(retry);
+    disconnect();
     clearInterval(timer);
-    // un instante para que el aviso alcance a salir
-    setTimeout(() => old?.destroy(), 300);
     s = null;
+    own = false;
     trouble = asking = offer = rematch = '';
     save();
     if (location.hash.startsWith('#sala=')) history.replaceState(null, '', location.pathname);
@@ -380,8 +379,9 @@ export function createFriend(ui) {
   function render(animate = false) {
     if (!showing() || !s) return;
     if (!playing()) {
-      setSay(trouble || (s.role === 'host' ? (peer?.open ? 'Esperando a tu amigo…' : 'Preparando la partida…') : 'Conectando con tu amigo…'));
+      setSay(trouble || (s.role === 'host' ? (line?.online ? 'Esperando a tu amigo…' : 'Preparando la partida…') : 'Conectando con tu amigo…'));
       const nodes = s.role === 'host' ? [inviteCard()] : [];
+      if (own) nodes.unshift(card('note', 'Este es tu propio enlace', 'Envíaselo a tu amigo: tiene que abrirlo en su celular o computador.'));
       nodes.push(buttons([['Cancelar', leave]]));
       return show(...nodes);
     }
@@ -465,6 +465,7 @@ export function createFriend(ui) {
   // Alguien abrió un enlace de invitación
   function join(room) {
     if (!available || !validRoom(room)) return false;
+    own = s?.room === room && s.role === 'host' && !s.guest;
     if (s?.room !== room) {
       disconnect();
       s = { role: 'guest', room, key: random(16), joined: false, color: 1, clockId: 'none', clock: null, since: null, moves: [], end: null, round: 1 };
@@ -478,7 +479,7 @@ export function createFriend(ui) {
 
   // Si se recargó la página con una partida abierta, se vuelve a conectar
   function resume() {
-    if (!available || !s || peer) return;
+    if (!available || !s || line) return;
     connect();
     startBeat();
   }
