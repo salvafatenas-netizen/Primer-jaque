@@ -11,6 +11,7 @@ import { BOTS, botById, botMove } from './bots.js';
 import { FIRST_RATING } from './elo.js';
 import { setupLook } from './themes.js';
 import { hush } from './voice.js';
+import { setupInstall } from './install.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main'), home = $('#home'), stage = $('#stage'), head = $('#head'), panel = $('#panel'), promo = $('#promo');
@@ -467,6 +468,7 @@ function openProfe() {
 const goTo = tab => (tab === 'jugar' ? play.open() : tab === 'profe' ? openProfe() : showHome(tab));
 document.querySelectorAll('nav button').forEach(b => (b.onclick = () => { hush(); goTo(b.dataset.tab); }));
 setupLook(data.settings, save);
+setupInstall();
 
 function start(saved) {
   const room = location.hash.match(/^#sala=([\w-]+)$/)?.[1];
