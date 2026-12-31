@@ -1,5 +1,5 @@
 // Guarda la app para que abra sin internet. Con internet siempre pide la versión nueva.
-const CACHE = 'primer-jaque-v1';
+const CACHE = 'primer-jaque-v2';
 const FILES = [
   './',
   'index.html',
@@ -27,6 +27,8 @@ const FILES = [
   'voice.js',
   'worker.js',
   'install.js',
+  'study.js',
+  'theory.js',
   'icons/apple-180.png',
   'icons/icon-192.png',
   'icons/icon-512.png',

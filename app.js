@@ -5,6 +5,7 @@ import { createBoard, pieceSvg } from './board.js';
 import { LESSONS, CATEGORIES, LEVELS, PUZZLES } from './content.js';
 import { profeSvg, askProfe, errorText, facts } from './profe.js';
 import { createPlay, replay, outcome } from './play.js';
+import { createStudy } from './study.js';
 import { createFriend } from './friend.js';
 import { createReview, probe } from './review.js';
 import { BOTS, botById, botMove } from './bots.js';
@@ -27,12 +28,12 @@ let token = 0; // cambia al salir de una pantalla: descarta respuestas atrasadas
 
 /* ---------- Guardado ---------- */
 const KEY = 'primer-jaque-v1';
-const data = { lessons: {}, puzzles: {}, stats: { games: 0, wins: 0 }, game: null, settings: {}, elo: {} };
+const data = { lessons: {}, puzzles: {}, stats: { games: 0, wins: 0 }, study: {}, game: null, settings: {}, elo: {} };
 try { Object.assign(data, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* sin almacenamiento */ }
 data.settings = { color: 'w', coach: true, rated: true, clock: '10+0', board: 'torneo', look: 'dark', voice: true, ...data.settings };
 data.elo = { rating: FIRST_RATING, games: 0, wins: 0, updated: 0, history: [], beaten: {}, ...data.elo };
 let cloud = null, cloudReady = false, writing = Promise.resolve(), sent = '';
-const progress = () => ({ lessons: data.lessons, puzzles: data.puzzles, stats: data.stats, elo: data.elo });
+const progress = () => ({ lessons: data.lessons, puzzles: data.puzzles, study: data.study, stats: data.stats, elo: data.elo });
 function save() {
   try { localStorage.setItem(KEY, JSON.stringify(data)); } catch { /* sin almacenamiento */ }
   const now = JSON.stringify(progress());
@@ -44,6 +45,7 @@ function save() {
 function merge(other) {
   Object.assign(data.lessons, other.lessons);
   Object.assign(data.puzzles, other.puzzles);
+  Object.assign(data.study, other.study);
   for (const k of ['games', 'wins']) data.stats[k] = Math.max(data.stats[k] || 0, other.stats?.[k] || 0);
   // El ELO válido es el del dispositivo que lleva más partidas
   const elo = other.elo;
@@ -197,10 +199,23 @@ function showHome(tab) {
 
 const credit = () => `<footer>${cloudReady ? 'Tu progreso se guarda en tu cuenta.' : 'Tu progreso se guarda en este dispositivo.'} Piezas de Cburnett y Rfc1394 (versión de cm-chessboard), licencia <a href="https://creativecommons.org/licenses/by-sa/3.0/">CC BY-SA 3.0</a>.</footer>`;
 
+const LEARN = [['lecciones', 'Lecciones'], ['gambitos', 'Gambitos'], ['mates', 'Jaques mates']];
+// Las tres partes de Aprender
 function homeLearn() {
+  const view = LEARN.some(([id]) => id === data.settings.learn) ? data.settings.learn : 'lecciones';
+  const tabs = `<div class="levels learn" role="group" aria-label="Qué aprender">${LEARN.map(([id, title]) => `<button type="button" data-learn="${id}" aria-pressed="${id === view}">${title}</button>`).join('')}</div>`;
+  if (view === 'lecciones') homeLessons(tabs);
+  else {
+    home.innerHTML = `<div class="wrap">${tabs}${study.list(view)}${credit()}</div>`;
+    study.bind(home);
+  }
+  home.querySelectorAll('[data-learn]').forEach(b => (b.onclick = () => { data.settings.learn = b.dataset.learn; save(); showHome('aprender'); }));
+}
+
+function homeLessons(tabs) {
   const done = LESSONS.filter(l => data.lessons[l.id]).length;
   const next = LESSONS.find(l => !data.lessons[l.id]);
-  home.innerHTML = `<div class="wrap">
+  home.innerHTML = `<div class="wrap">${tabs}
     <div class="next"><div><h2>${next ? (done ? 'Sigue con: ' : 'Empieza por: ') + next.title : 'Terminaste todas las lecciones'}</h2>
       <p>${next ? next.sub : 'Ahora practica con los ejercicios o juega una partida.'}</p></div>
       <button type="button" class="btn" id="go">${next ? (done ? 'Continuar' : 'Empezar') : 'Jugar'}</button></div>
@@ -227,6 +242,7 @@ function homePuzzles() {
 /* ---------- Lecciones ---------- */
 function openLesson(id, index = 0) {
   const t = ++token;
+  data.settings.learn = 'lecciones';
   const lesson = LESSONS.find(l => l.id === id);
   const step = lesson.steps[index];
   Object.assign(current, { tab: 'aprender', lesson: id, step: index });
@@ -400,6 +416,7 @@ const shared = { board, promo, card, buttons, show, openStage, setSay, toMove, t
 const review = createReview({ ...shared, engine, analyst });
 const play = createPlay({ ...shared, data, save, engine, analyst, home, stage, panel, profeAnswer, ai, reviewer: review, friend: () => friend });
 const friend = createFriend({ ...shared, review, lobby: () => play.lobby(), playNova: () => play.setup('nova') });
+const study = createStudy({ ...shared, data, save, showList: () => showHome('aprender'), playLine: (...line) => play.fromLine(...line) });
 
 /* ---------- Profe Gambito ---------- */
 const chat = [];

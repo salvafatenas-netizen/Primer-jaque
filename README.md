@@ -16,3 +16,7 @@ App en español para aprender ajedrez: lecciones, ejercicios, rivales con ELO, r
 
 Las lecciones, los ejercicios y las partidas contra la app o Nova funcionan sin internet. Para jugar con otra persona hace falta conexión.
 Si agregas un archivo nuevo, súmalo a la lista de `sw.js` para que también quede guardado.
+
+## Gambitos y jaques mates
+
+En **Aprender** hay dos partes además de las lecciones: 8 gambitos y 10 mates típicos. Cada uno se mira jugada por jugada y después se practica. Desde un gambito se puede empezar una partida contra Nova. Las líneas están en `theory.js`.

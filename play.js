@@ -216,6 +216,26 @@ export function createPlay(ui) {
     show(form);
   }
 
+  // Partida de práctica que parte con unas jugadas ya hechas (un gambito)
+  function fromLine(moves, color, name) {
+    const begin = () => {
+      if (data.game) abandon();
+      const level = data.settings.novaLevel || (data.elo.rating >= 1200 ? '2' : '1');
+      data.game = { moves: moves.slice(), from: moves.length, name, bot: 'nova' + level, color, rated: false, coach: data.settings.coach,
+        clock: null, mistakes: [], counted: false, resigned: false, flagged: 0 };
+      save();
+      resumeGame();
+    };
+    const state = settle();
+    if (!state || state.over || data.game.moves.length <= (data.game.from || 0)) return begin();
+    newToken();
+    enter();
+    openStage(name, 'Antes de empezar.', ['Rivales', lobby]);
+    board.set({ pos: replay(data.game.moves).pos, flipped: data.game.color < 0 });
+    const c = card('note', 'Tienes una partida sin terminar', costsPoints(data.game) ? 'Es por puntos: si empiezas otra, cuenta como derrota.' : 'Si empiezas otra, esa se pierde.');
+    show(c, buttons([['Empezar igual', begin], ['Seguir esa partida', resumeGame, true]]));
+  }
+
   /* ---------- La partida ---------- */
   function resumeGame() {
     const t = newToken();
@@ -379,7 +399,7 @@ export function createPlay(ui) {
         nodes.push(c);
       }
       if (feedback?.decide) return nodes;
-      const started = game.moves.length >= 2;
+      const started = game.moves.length - (game.from || 0) >= (game.from ? 1 : 2);
       if (asking) {
         const c = card('note', '¿Te rindes?', game.rated ? `Cuenta como derrota y tu ELO cambia en ${signed(change(data.elo.rating, data.elo.games, bot.elo, 0))}.` : 'La partida termina aquí.');
         c.appendChild(buttons([['Sí, rendirme', resign, true], ['Seguir jugando', () => { asking = false; panelNow(); }]]));
@@ -390,7 +410,7 @@ export function createPlay(ui) {
       const voice = !nova ? [] : [[data.settings.voice === false ? 'Activar voz' : 'Silenciar voz', () => { data.settings.voice = data.settings.voice === false; hush(); top.querySelector('.avatar')?.classList.remove('talking'); save(); panelNow(); }]];
       if (game.rated) nodes.push(buttons([...voice, leave]));
       else {
-        const played = game.moves.some((_, i) => i % 2 === (game.color > 0 ? 0 : 1));
+        const played = game.moves.some((_, i) => i >= (game.from || 0) && i % 2 === (game.color > 0 ? 0 : 1));
         nodes.push(buttons([
           ...voice,
           ['Pista', askHint, false, !mine || busy],
@@ -448,7 +468,7 @@ export function createPlay(ui) {
     function takeBack() {
       if (busy || over()) return;
       const mineParity = game.color > 0 ? 0 : 1;
-      while (game.moves.length) {
+      while (game.moves.length > (game.from || 0)) {
         const index = game.moves.length - 1;
         game.moves.pop();
         if (index % 2 === mineParity) break;
@@ -541,7 +561,11 @@ export function createPlay(ui) {
     startTimer();
     if (nova) {
       if (over()) bubble.textContent = 'Buena partida. Puedes revisarla o pedirme la revancha.';
-      else { nova.start(game.moves.length); if (pos.turn === game.color) waitForMove(); }
+      else {
+        if (game.from && game.moves.length === game.from) nova.say(`Partimos desde el ${game.name.replace(/^Gambito/, 'gambito')}. ¡Dale!`, true);
+        else nova.start(game.moves.length);
+        if (pos.turn === game.color) waitForMove();
+      }
     }
     if (!over() && pos.turn !== game.color) appMove();
   }
@@ -578,5 +602,5 @@ export function createPlay(ui) {
     return state && !state.over ? resumeGame() : lobby();
   }
 
-  return { open, lobby, settle, setup };
+  return { open, lobby, settle, setup, fromLine };
 }
