@@ -1,7 +1,8 @@
 // Canal entre dos aparatos a través de servidores públicos (MQTT sobre WebSocket).
 // Nadie se conecta directo con nadie, así que sirve con wifi y con datos móviles.
 // Todo va cifrado con una clave que sale del enlace de la partida.
-const SERVERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt'];
+// El de shiftr usa el puerto 443, que pasa por las redes que bloquean los demás; su usuario y clave son públicos.
+const SERVERS = ['wss://broker.emqx.io:8084/mqtt', 'wss://broker.hivemq.com:8884/mqtt', ['wss://public.cloud.shiftr.io', 'public', 'public']];
 const enc = new TextEncoder(), dec = new TextDecoder();
 const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => (b % 36).toString(36)).join('');
 
@@ -14,7 +15,8 @@ function packet(type, body) {
 }
 
 // Conexión a un servidor; si se cae, vuelve a abrirse sola
-function server(url, topic, onData, onChange) {
+function server(entry, topic, onData, onChange) {
+  const [url, ...login] = [].concat(entry);
   let ws = null, buffer = new Uint8Array(0), ready = false, closed = false, heard = 0, delay = 1000, retry = 0;
   const setReady = v => { if (ready !== v) { ready = v; onChange(); } };
   const write = data => { if (ws?.readyState === 1) ws.send(data); };
@@ -28,7 +30,7 @@ function server(url, topic, onData, onChange) {
     try { sock = new WebSocket(url, 'mqtt'); } catch { return later(); }
     ws = sock;
     sock.binaryType = 'arraybuffer';
-    sock.onopen = () => write(packet(0x10, [...text('MQTT'), 4, 2, 0, 30, ...text('pj' + random(14))]));
+    sock.onopen = () => write(packet(0x10, [...text('MQTT'), 4, login.length ? 0xc2 : 0x02, 0, 30, ...text('pj' + random(14)), ...login.flatMap(text)]));
     sock.onmessage = e => { if (ws === sock) { heard = Date.now(); feed(new Uint8Array(e.data)); } };
     sock.onclose = sock.onerror = () => { if (ws === sock) drop(); };
   }
@@ -102,7 +104,7 @@ export function openRelay(room, { onMessage, onChange }) {
   const started = (async () => {
     key = await crypto.subtle.importKey('raw', await digest('clave'), 'AES-GCM', false, ['encrypt', 'decrypt']);
     const topic = 'primerjaque/' + Array.from((await digest('tema')).slice(0, 16), b => b.toString(16).padStart(2, '0')).join('');
-    if (!closed) links = (window.__relayServers || SERVERS).map(url => server(url, topic, receive, onChange));
+    if (!closed) links = (window.__relayServers || SERVERS).map(entry => server(entry, topic, receive, onChange));
   })();
   let incoming = started, outgoing = started;   // conservan el orden
 
