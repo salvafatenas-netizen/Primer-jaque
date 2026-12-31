@@ -1,8 +1,9 @@
 # Primer Jaque
 
-App en español para aprender ajedrez: lecciones, ejercicios, rivales con ELO, reloj, partidas entre amigos por enlace y revisión de cada partida.
+App en español para aprender ajedrez: lecciones, ejercicios, rivales con ELO, reloj, Nova (una rival que te habla mientras juegan), partidas en línea por enlace o contra quien esté buscando, tableros para elegir y revisión de cada partida.
 
 ## Créditos
 
 - Piezas: Cburnett y Rfc1394 (versión de cm-chessboard), licencia [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/).
-- Partidas entre amigos: las jugadas pasan cifradas por los servidores MQTT públicos de [EMQX](https://www.emqx.com) y [HiveMQ](https://www.hivemq.com).
+- Partidas en línea: las jugadas pasan cifradas por los servidores MQTT públicos de [EMQX](https://www.emqx.com), [HiveMQ](https://www.hivemq.com) y [shiftr.io](https://www.shiftr.io). La búsqueda de rival usa una sala común sin nombres ni chat.
+- La voz de Nova es la que trae cada celular o computador. Sus frases están escritas de antemano y responden a lo que ve el motor de la app.

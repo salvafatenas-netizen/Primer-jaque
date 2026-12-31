@@ -1,9 +1,10 @@
-// Jugar con un amigo: cada aparato envía sus jugadas al otro, sin cuentas ni ELO.
+// Jugar en línea, con un amigo (por enlace) o con quien esté buscando rival. Sin cuentas ni ELO.
 import { Pos, sqName, uci } from './engine.js';
 import { CLOCKS, formatClock } from './elo.js';
 import { pieceSvg } from './board.js';
 import { replay, canWin } from './play.js';
 import { openRelay } from './relay.js';
+import { findRival } from './match.js';
 
 const KEY = 'primer-jaque-amigo';
 const random = n => Array.from(crypto.getRandomValues(new Uint8Array(n)), b => 'abcdefghjkmnpqrstuvwxyz23456789'[b % 31]).join('');
@@ -12,16 +13,17 @@ const validRoom = id => /^pj-[a-z2-9]{10}$/.test(id);
 const ALIVE = 12000;    // sin noticias por este tiempo, el otro está desconectado
 const NO_LINE = 'No logro conectarme. Revisa tu internet; sigo intentando.';
 const NO_FRIEND = 'No encuentro a tu amigo. Pídele que abra la app y la deje en pantalla; sigo intentando.';
+const ONLINE_CLOCK = '10+0'; // un solo ritmo para que sea más fácil encontrarse
 
 export function createFriend(ui) {
-  const { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, newToken, stale, mark, lobby, review } = ui;
+  const { board, promo, card, buttons, show, openStage, setSay, toMove, targetsFrom, current, newToken, stale, mark, lobby, review, playNova } = ui;
   const column = document.querySelector('#boardcol');
   const top = document.querySelector('#topbar'), bottom = document.querySelector('#bottombar');
   // Dentro de Claude la página no puede conectarse con otros aparatos
   const available = !window.claude?.use && !!window.WebSocket && !!window.crypto?.subtle;
 
   let s = null;           // la partida
-  let line = null, view = null, timer = 0;
+  let line = null, view = null, timer = 0, giveUp = 0, seeker = null;
   let seen = 0, began = 0, sent = 0, was = false, synced = false;
   let own = false;        // abrieron su propio enlace en este aparato
   let trouble = '';       // aviso de conexión
@@ -30,6 +32,10 @@ export function createFriend(ui) {
   let rematch = '';       // 'sent' | 'received'
   try { s = JSON.parse(localStorage.getItem(KEY)); } catch { /* sin almacenamiento */ }
   if (s && !validRoom(s.room)) s = null;
+  // una búsqueda que no alcanzó a conectar no se retoma
+  if (s?.stranger && !s.joined && !s.guest) s = null;
+  // Cómo llamar al otro según de dónde salió
+  const who = () => (s?.stranger ? 'Tu rival' : 'Tu amigo');
 
   const save = () => { try { s ? localStorage.setItem(KEY, JSON.stringify(s)) : localStorage.removeItem(KEY); } catch { /* sin almacenamiento */ } };
   const showing = () => view !== null && !stale(view);
@@ -186,7 +192,7 @@ export function createFriend(ui) {
       }
       if (!s.joined) return;
     }
-    if (msg.t === 'bye') { trouble = 'Tu amigo salió de la partida.'; seen = 0; was = synced = false; offer = rematch = ''; return render(); }
+    if (msg.t === 'bye') { trouble = `${who()} salió de la partida.`; seen = 0; was = synced = false; offer = rematch = ''; return render(); }
 
     const back = !connected();
     heard();
@@ -266,7 +272,8 @@ export function createFriend(ui) {
   const tag = () => { mark('jugar'); Object.assign(current, { tab: 'jugar', lesson: null, puzzle: null }); };
   const playing = () => !!s && (s.joined || !!s.guest);
 
-  function leave() {
+  function leave(after = lobby) {
+    clearTimeout(giveUp);
     if (s) {
       if (playing() && !result() && s.moves.length >= 2) send({ t: 'resign' });
       send({ t: 'bye' });
@@ -278,7 +285,63 @@ export function createFriend(ui) {
     trouble = asking = offer = rematch = '';
     save();
     if (location.hash.startsWith('#sala=')) history.replaceState(null, '', location.pathname);
-    lobby();
+    after();
+  }
+
+  /* ---------- Buscar rival ---------- */
+  function stopSearch() {
+    seeker?.stop();
+    seeker = null;
+  }
+  function search() {
+    // una partida con desconocido que ya terminó se cierra sola para buscar otra
+    if (s?.stranger && result()) return leave(search);
+    if (s) return open();
+    stopSearch();
+    const mine = (view = newToken());
+    tag();
+    const cancel = () => { stopSearch(); lobby(); };
+    openStage('Buscar rival', 'Conectando…', ['Rivales', cancel]);
+    board.set({ pos: new Pos() });
+    const started = Date.now();
+    let long = false;
+    const paint = () => {
+      const c = card('', 'Buscando a alguien', 'La partida se arma cuando otra persona esté buscando al mismo tiempo. Son 10 minutos por lado y no cambia tu ELO.');
+      const nodes = [c];
+      if (long) {
+        const none = card('note', 'Todavía no aparece nadie', 'Puedes seguir esperando, jugar con Nova o invitar a un amigo.');
+        none.appendChild(buttons([
+          ['Jugar con Nova', () => { stopSearch(); playNova(); }, true],
+          ['Invitar a un amigo', () => { stopSearch(); create(); }],
+        ]));
+        nodes.push(none);
+      }
+      nodes.push(buttons([['Dejar de buscar', cancel]]));
+      show(...nodes);
+    };
+    paint();
+    const finder = (seeker = findRival({ onFound: (role, room) => { if (stale(mine) || seeker !== finder) return; seeker = null; match(role, room); } }));
+    const tick = setInterval(() => {
+      // si la persona se fue a otra pantalla, se deja de buscar
+      if (stale(mine) || seeker !== finder) { clearInterval(tick); finder.stop(); return; }
+      const secs = Math.floor((Date.now() - started) / 1000);
+      setSay(finder.online ? `Buscando rival… ${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, '0')}` : secs > 8 ? NO_LINE : 'Conectando…');
+      if (!long && secs >= 30) { long = true; paint(); }
+    }, 500);
+  }
+  function match(role, room) {
+    disconnect();
+    const base = { room, since: null, moves: [], end: null, round: 1, stranger: true };
+    s = role === 'host'
+      ? { ...base, role, guest: '', color: Math.random() < 0.5 ? 1 : -1, clockId: ONLINE_CLOCK, clock: newClock(ONLINE_CLOCK) }
+      : { ...base, role, key: random(16), joined: false, color: 1, clockId: 'none', clock: null };
+    save();
+    // si el otro no llega, se vuelve a buscar
+    clearTimeout(giveUp);
+    giveUp = setTimeout(() => { if (s?.room === room && !playing()) leave(showing() ? search : () => {}); }, 14000);
+    enter();
+    connect();
+    startBeat();
   }
 
   function create() {
@@ -311,13 +374,13 @@ export function createFriend(ui) {
     view = newToken();
     tag();
     if (!playing()) {
-      openStage(s.role === 'host' ? 'Invita a tu amigo' : 'Entrando a la partida', '', ['Rivales', lobby]);
+      openStage(s.stranger ? 'Rival encontrado' : s.role === 'host' ? 'Invita a tu amigo' : 'Entrando a la partida', '', ['Rivales', lobby]);
       board.set({ pos: new Pos() });
     } else {
-      openStage('Contra tu amigo', '', ['Rivales', lobby]);
+      openStage(s.stranger ? 'En línea' : 'Contra tu amigo', '', ['Rivales', lobby]);
       column.classList.add('playing');
       top.hidden = bottom.hidden = false;
-      top.innerHTML = `<span class="avatar mine">${pieceSvg(letter(-s.color) + 'k')}</span><span class="who"><strong>Tu amigo</strong><em></em></span><time></time>`;
+      top.innerHTML = `<span class="avatar mine">${pieceSvg(letter(-s.color) + 'k')}</span><span class="who"><strong>${s.stranger ? 'Rival' : 'Tu amigo'}</strong><em></em></span><time></time>`;
       bottom.innerHTML = `<span class="avatar mine">${pieceSvg(letter(s.color) + 'k')}</span><span class="who"><strong>Tú</strong><em></em></span><time></time>`;
     }
     render();
@@ -367,22 +430,26 @@ export function createFriend(ui) {
 
   function resultText(o) {
     const won = o.winner === s.color;
-    if (o.by === 'resign') return won ? ['¡Ganaste!', 'Tu amigo se rindió.'] : ['Te rendiste', 'La próxima es tuya.'];
+    if (o.by === 'resign') return won ? ['¡Ganaste!', `${who()} se rindió.`] : ['Te rendiste', 'La próxima es tuya.'];
     if (o.by === 'time') {
       if (!o.winner) return ['Tablas', 'Se acabó el tiempo, pero al otro no le quedaban piezas para dar mate.'];
-      return won ? ['¡Ganaste por tiempo!', 'A tu amigo se le acabó el reloj.'] : ['Se te acabó el tiempo', 'Ganó tu amigo.'];
+      return won ? ['¡Ganaste por tiempo!', `A ${who().toLowerCase()} se le acabó el reloj.`] : ['Se te acabó el tiempo', `Ganó ${who().toLowerCase()}.`];
     }
-    if (o.by === 'mate') return won ? ['¡Jaque mate! Ganaste', 'Muy bien jugado.'] : ['Jaque mate', 'Ganó tu amigo.'];
+    if (o.by === 'mate') return won ? ['¡Jaque mate! Ganaste', 'Muy bien jugado.'] : ['Jaque mate', `Ganó ${who().toLowerCase()}.`];
     return ['Tablas', { agreed: 'Los dos aceptaron.', stalemate: 'Rey ahogado: quien debía mover no tenía jugadas.', material: 'No quedan piezas suficientes para dar mate.', repetition: 'La misma posición se repitió tres veces.', fifty: 'Pasaron 50 jugadas sin capturas ni avances de peón.' }[o.by]];
   }
 
   function render(animate = false) {
     if (!showing() || !s) return;
     if (!playing()) {
+      if (s.stranger) {
+        setSay(trouble || 'Conectando con tu rival…');
+        return show(buttons([['Cancelar', () => leave()]]));
+      }
       setSay(trouble || (s.role === 'host' ? (line?.online ? 'Esperando a tu amigo…' : 'Preparando la partida…') : 'Conectando con tu amigo…'));
       const nodes = s.role === 'host' ? [inviteCard()] : [];
       if (own) nodes.unshift(card('note', 'Este es tu propio enlace', 'Envíaselo a tu amigo: tiene que abrirlo en su celular o computador.'));
-      nodes.push(buttons([['Cancelar', leave]]));
+      nodes.push(buttons([['Cancelar', () => leave()]]));
       return show(...nodes);
     }
     const { pos, sans, status } = game();
@@ -392,31 +459,32 @@ export function createFriend(ui) {
     board.set({ pos, flipped: s.color < 0, last: u ? [u.slice(0, 2), u.slice(2, 4)] : null, animate,
       targets: from => (o || !mine || !connected() ? [] : targetsFrom(pos)(from)),
       onMove: playerMove });
-    let say = o ? 'La partida terminó.' : mine ? `Te toca. Juegas con ${s.color > 0 ? 'blancas' : 'negras'}.` : 'Le toca a tu amigo.';
+    let say = o ? 'La partida terminó.' : mine ? `Te toca. Juegas con ${s.color > 0 ? 'blancas' : 'negras'}.` : `Le toca a ${who().toLowerCase()}.`;
     if (!o && !connected()) say = trouble || 'Se cortó la conexión. Reconectando…';
     else if (!o && s.clock && !s.moves.length) say += ' El reloj arranca con la primera jugada.';
     setSay(say);
     top.querySelector('em').textContent = connected() ? 'Conectado' : 'Sin conexión';
-    bottom.querySelector('em').textContent = 'Partida entre amigos';
+    bottom.querySelector('em').textContent = s.stranger ? 'Partida en línea' : 'Partida entre amigos';
 
     const nodes = [];
     if (o) {
       const [title, text] = resultText(o);
       nodes.push(card('note', title, text));
       if (rematch === 'received') {
-        const c = card('', 'Tu amigo quiere la revancha', '');
+        const c = card('', `${who()} quiere la revancha`, '');
         c.appendChild(buttons([['Aceptar', acceptRematch, true]]));
         nodes.push(c);
       }
       if (s.moves.length >= 2) {
-        nodes.push(buttons([['Revisar partida', () => review.open({ moves: s.moves, color: s.color, rival: 'Tu amigo', back: ['Partida', enter] }), true]]));
+        nodes.push(buttons([['Revisar partida', () => review.open({ moves: s.moves, color: s.color, rival: s.stranger ? 'Rival' : 'Tu amigo', back: ['Partida', enter] }), true]]));
       }
       nodes.push(buttons([
         [rematch === 'sent' ? 'Revancha pedida…' : 'Revancha', () => { if (rematch === 'received') return acceptRematch(); rematch = 'sent'; send({ t: 'rematch' }); render(); }, false, !connected() || rematch === 'sent'],
-        ['Salir', leave],
+        ['Salir', () => leave()],
       ]));
+      if (s.stranger) nodes.push(buttons([['Buscar otro rival', () => leave(search)]]));
     } else if (asking) {
-      const c = card('note', asking === 'resign' ? '¿Te rindes?' : '¿Salir de la partida?', asking === 'resign' ? 'Gana tu amigo.' : connected() ? 'La partida se pierde.' : 'La partida queda sin terminar.');
+      const c = card('note', asking === 'resign' ? '¿Te rindes?' : '¿Salir de la partida?', asking === 'resign' ? `Gana ${who().toLowerCase()}.` : connected() ? 'La partida se pierde.' : 'La partida queda sin terminar.');
       c.appendChild(buttons([
         [asking === 'resign' ? 'Sí, rendirme' : 'Sí, salir', () => { if (asking === 'leave') return leave(); send({ t: 'resign' }); finish({ winner: -s.color, by: 'resign' }); }, true],
         ['Seguir jugando', () => { asking = ''; render(); }],
@@ -424,7 +492,7 @@ export function createFriend(ui) {
       nodes.push(c);
     } else {
       if (offer === 'received') {
-        const c = card('note', 'Tu amigo ofrece tablas', '');
+        const c = card('note', `${who()} ofrece tablas`, '');
         c.appendChild(buttons([
           ['Aceptar tablas', () => { send({ t: 'draw-yes' }); finish({ winner: 0, by: 'agreed' }); }, true],
           ['No, seguir', () => { send({ t: 'draw-no' }); offer = ''; render(); }],
@@ -436,7 +504,7 @@ export function createFriend(ui) {
         ? [[offer === 'sent' ? 'Tablas ofrecidas…' : 'Ofrecer tablas', () => { offer = 'sent'; send({ t: 'draw' }); render(); }, false, offer !== '' || !connected()],
           ['Rendirme', () => { asking = 'resign'; render(); }, false, !connected()],
           ...(connected() ? [] : [['Salir', () => { asking = 'leave'; render(); }]])]
-        : [['Salir', leave]]));
+        : [['Salir', () => leave()]]));
     }
     nodes.push(sheet(sans));
     show(...nodes);
@@ -484,10 +552,22 @@ export function createFriend(ui) {
     startBeat();
   }
 
+  function open() {
+    if (!s) return create();
+    resume();
+    return enter();
+  }
+
+  // "Con un amigo": si quedó una partida ya terminada contra un desconocido, se cierra y se crea el enlace
+  const invite = () => (s?.stranger && result() ? leave(create) : open());
+
   return {
     available,
     active: () => available && !!s,
-    open: () => (s ? (resume(), enter()) : create()),
+    stranger: () => !!s?.stranger,
+    open,
+    invite,
+    search,
     join,
     resume,
   };

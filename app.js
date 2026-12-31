@@ -9,6 +9,8 @@ import { createFriend } from './friend.js';
 import { createReview, probe } from './review.js';
 import { BOTS, botById, botMove } from './bots.js';
 import { FIRST_RATING } from './elo.js';
+import { setupLook } from './themes.js';
+import { hush } from './voice.js';
 
 const $ = s => document.querySelector(s);
 const main = $('#main'), home = $('#home'), stage = $('#stage'), head = $('#head'), panel = $('#panel'), promo = $('#promo');
@@ -26,7 +28,7 @@ let token = 0; // cambia al salir de una pantalla: descarta respuestas atrasadas
 const KEY = 'primer-jaque-v1';
 const data = { lessons: {}, puzzles: {}, stats: { games: 0, wins: 0 }, game: null, settings: {}, elo: {} };
 try { Object.assign(data, JSON.parse(localStorage.getItem(KEY)) || {}); } catch { /* sin almacenamiento */ }
-data.settings = { color: 'w', coach: true, rated: true, clock: '10+0', ...data.settings };
+data.settings = { color: 'w', coach: true, rated: true, clock: '10+0', board: 'torneo', look: 'dark', voice: true, ...data.settings };
 data.elo = { rating: FIRST_RATING, games: 0, wins: 0, updated: 0, history: [], beaten: {}, ...data.elo };
 let cloud = null, cloudReady = false, writing = Promise.resolve(), sent = '';
 const progress = () => ({ lessons: data.lessons, puzzles: data.puzzles, stats: data.stats, elo: data.elo });
@@ -160,6 +162,8 @@ function profeCard(question, data, ...after) {
 }
 
 function openStage(title, text, back, dots = '') {
+  hush();
+  $('#bubble').hidden = true;
   home.hidden = true;
   stage.hidden = false;
   promo.hidden = true;
@@ -179,6 +183,7 @@ function mark(tab) {
   $(`nav [data-tab="${tab}"]`).setAttribute('aria-current', 'page');
 }
 function showHome(tab) {
+  hush();
   token++;
   current.tab = tab;
   current.lesson = current.puzzle = null;
@@ -393,7 +398,7 @@ const shared = { board, promo, card, buttons, show, openStage, setSay, toMove, t
   newToken: () => ++token, stale: t => t !== token };
 const review = createReview({ ...shared, engine, analyst });
 const play = createPlay({ ...shared, data, save, engine, analyst, home, stage, panel, profeAnswer, ai, reviewer: review, friend: () => friend });
-const friend = createFriend({ ...shared, review, lobby: () => play.lobby() });
+const friend = createFriend({ ...shared, review, lobby: () => play.lobby(), playNova: () => play.setup('nova') });
 
 /* ---------- Profe Gambito ---------- */
 const chat = [];
@@ -460,7 +465,8 @@ function openProfe() {
 
 /* ---------- Arranque ---------- */
 const goTo = tab => (tab === 'jugar' ? play.open() : tab === 'profe' ? openProfe() : showHome(tab));
-document.querySelectorAll('nav button').forEach(b => (b.onclick = () => goTo(b.dataset.tab)));
+document.querySelectorAll('nav button').forEach(b => (b.onclick = () => { hush(); goTo(b.dataset.tab); }));
+setupLook(data.settings, save);
 
 function start(saved) {
   const room = location.hash.match(/^#sala=([\w-]+)$/)?.[1];

@@ -3,6 +3,9 @@ const line = 'stroke="#14251c" stroke-width="2" stroke-linejoin="round" stroke-l
 const eye = (x, y, r = 2.6) => `<circle cx="${x}" cy="${y}" r="${r}" fill="#14251c"/><circle cx="${x + r / 3}" cy="${y - r / 3}" r="${r / 3}" fill="#fff"/>`;
 
 const ART = {
+  nova: ['#2b3a52', `<path d="M32 15V7" ${line}/><circle cx="32" cy="7" r="4" fill="#e2b04e" ${line}/><rect x="6" y="28" width="8" height="16" rx="4" fill="#8fa3c2" ${line}/><rect x="50" y="28" width="8" height="16" rx="4" fill="#8fa3c2" ${line}/>
+    <rect x="11" y="15" width="42" height="42" rx="15" fill="#e9eef6" ${line}/><rect x="17" y="24" width="30" height="17" rx="8" fill="#17212f"/>
+    <circle cx="25" cy="32" r="3.6" fill="#6fe0d0"/><circle cx="39" cy="32" r="3.6" fill="#6fe0d0"/><rect class="mouth" x="25" y="46" width="14" height="4" rx="2" fill="#17212f"/>`],
   tita: ['#cfe6c4', `<ellipse cx="32" cy="45" rx="24" ry="16" fill="#8a6a35" ${line}/><path d="M16 45l8-9h16l8 9M24 36l-3-5M40 36l3-5" fill="none" ${line}/>
     <circle cx="32" cy="30" r="14" fill="#8fc46a" ${line}/>${eye(26, 27)}${eye(38, 27)}<path d="M26 36q6 4 12 0" fill="none" ${line}/>`],
   pipo: ['#f6d9e2', `<ellipse cx="23" cy="17" rx="6" ry="15" fill="#f4f1ea" transform="rotate(-10 23 17)" ${line}/><ellipse cx="41" cy="17" rx="6" ry="15" fill="#f4f1ea" transform="rotate(14 41 17)" ${line}/>
@@ -24,6 +27,6 @@ const ART = {
 };
 
 export function avatar(id) {
-  const [bg, art] = ART[id] || ART.tita;
+  const [bg, art] = ART[id] || ART[id.replace(/\d$/, '')] || ART.tita;
   return `<svg class="avatar-art" viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" rx="14" fill="${bg}"/>${art}</svg>`;
 }

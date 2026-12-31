@@ -1,6 +1,8 @@
 // Jugar: sala de rivales, partida con reloj y ELO.
 import { Pos, START, sqName, uci } from './engine.js';
-import { BOTS, botById } from './bots.js';
+import { BOTS, NOVA, botById } from './bots.js';
+import { createNova } from './nova.js';
+import { hush } from './voice.js';
 import { avatar } from './avatars.js';
 import { CLOCKS, change, signed, formatClock } from './elo.js';
 import { pieceSvg } from './board.js';
@@ -113,6 +115,10 @@ export function createPlay(ui) {
   }
 
   const face = (id, cls = '') => `<span class="avatar ${cls}">${avatar(id)}</span>`;
+  const ICON = {
+    globe: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>',
+    link: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 0l3-3a4.2 4.2 0 0 0-6-6l-1 1M14 10a4 4 0 0 0-6 0l-3 3a4.2 4.2 0 0 0 6 6l1-1"/></svg>',
+  };
   const enter = () => { mark('jugar'); Object.assign(current, { tab: 'jugar', lesson: null, puzzle: null }); };
 
   /* ---------- Sala de rivales ---------- */
@@ -126,18 +132,27 @@ export function createPlay(ui) {
     const nearest = BOTS.reduce((best, b) => (Math.abs(b.elo - e.rating - 40) < Math.abs(best.elo - e.rating - 40) ? b : best));
     const chips = e.history.slice(0, 8).map(h => `<li class="${h.score === 1 ? 'up' : h.score === 0 ? 'down' : ''}" title="${botById(h.bot).name}">${signed(h.delta)}<span class="sr"> contra ${botById(h.bot).short}</span></li>`).join('');
     const pal = friend();
-    home.innerHTML = `<div class="wrap">
-      ${pal.available ? `<div class="next"><div><h2>Juega con un amigo</h2><p>${pal.active() ? 'Tienes una partida abierta.' : 'Crea un enlace, envíaselo y juegan en vivo.'}</p></div><button type="button" class="btn" id="pal">${pal.active() ? 'Volver a la partida' : 'Invitar'}</button></div>` : ''}
-      <div class="score"><div><p>Tu ELO</p><strong>${e.rating}</strong><p>${e.games ? `${e.games} ${e.games === 1 ? 'partida' : 'partidas'} por puntos, ${e.wins} ${e.wins === 1 ? 'ganada' : 'ganadas'}` : 'Aún sin partidas por puntos'}</p></div>
-        ${chips ? `<div><p>Últimas partidas</p><ul class="results">${chips}</ul></div>` : ''}</div>
-      ${state && !state.over ? `<div class="next"><div><h2>Partida en curso contra ${botById(g.bot).short}</h2><p>${g.clock ? 'Si te toca mover, tu reloj sigue corriendo.' : 'Quedó donde la dejaste.'}</p></div><button type="button" class="btn" id="resume">Continuar</button></div>` : ''}
-      <div><h2>Elige tu rival</h2><p class="lead">De más fácil a más difícil. Ganarle a uno fuerte suma más puntos.</p></div>
-      <ul class="rivals">${BOTS.map(b => `<li><button type="button" data-bot="${b.id}">${face(b.id)}<span class="who"><strong>${b.name}</strong><small>${b.blurb}</small>${b === nearest ? '<span class="tag">Recomendado para ti</span>' : ''}${e.beaten[b.id] ? '<span class="tag won">✓ Ya le ganaste</span>' : ''}</span><span class="rating">${b.elo}<small>ELO</small></span></button></li>`).join('')}</ul>
-      <p class="fine">El ELO de esta app es una estimación propia, medida haciendo jugar a los rivales. No equivale a un ELO oficial ni al de otras páginas.</p>
-      ${state?.over && g.moves.length ? '<div class="row"><button type="button" class="btn" id="resume">Ver la última partida</button></div>' : ''}</div>`;
+    hush();
+    home.innerHTML = `<div class="wrap lobby">
+      <div class="lobby-top"><h2>Jugar</h2><p>Tu ELO<strong>${e.rating}</strong></p></div>
+      ${pal.active() ? `<div class="next"><div><h2>Partida en línea abierta</h2><p>${pal.stranger() ? 'Contra tu rival.' : 'Con tu amigo.'}</p></div><button type="button" class="btn primary" id="back">Volver a la partida</button></div>` : ''}
+      ${state && !state.over ? `<div class="next"><div><h2>Partida en curso contra ${botById(g.bot).short}</h2><p>${g.clock ? 'Si te toca mover, tu reloj sigue corriendo.' : 'Quedó donde la dejaste.'}</p></div><button type="button" class="btn primary" id="resume">Continuar</button></div>` : ''}
+      <div class="feature">${face('nova')}<div><h3>Nova</h3><p>La IA que juega contigo y te va hablando en cada partida.</p></div><button type="button" class="btn primary" id="nova">Jugar con Nova</button></div>
+      ${pal.available ? `<div class="modes">
+        <button type="button" class="mode" id="seek">${ICON.globe}<strong>En línea</strong><small>Contra quien esté buscando ahora</small></button>
+        <button type="button" class="mode" id="pal">${ICON.link}<strong>Con un amigo</strong><small>Le mandas un enlace</small></button></div>` : ''}
+      <div class="ladder"><div><h3>Otros rivales</h3><p class="lead">De más fácil a más difícil.</p></div>
+      <ul class="rivals">${BOTS.map(b => `<li><button type="button" data-bot="${b.id}">${face(b.id)}<span class="who"><strong>${b.name}</strong><small>${b.blurb}</small>${b === nearest ? '<span class="tag">Recomendado para ti</span>' : ''}${e.beaten[b.id] ? '<span class="tag won">✓ Ya le ganaste</span>' : ''}</span><span class="rating">${b.elo}<small>ELO</small></span></button></li>`).join('')}</ul></div>
+      <div class="score"><p>${e.games ? `${e.games} ${e.games === 1 ? 'partida' : 'partidas'} por puntos, ${e.wins} ${e.wins === 1 ? 'ganada' : 'ganadas'}` : 'Aún sin partidas por puntos'}</p>
+        ${chips ? `<ul class="results" aria-label="Últimas partidas">${chips}</ul>` : ''}</div>
+      ${state?.over && g.moves.length ? '<div class="row"><button type="button" class="btn" id="resume">Ver la última partida</button></div>' : ''}
+      <p class="fine">El ELO de esta app es una estimación propia, medida haciendo jugar a los rivales. No equivale a un ELO oficial.</p></div>`;
     home.querySelectorAll('[data-bot]').forEach(b => (b.onclick = () => setup(b.dataset.bot)));
-    const invite = home.querySelector('#pal');
-    if (invite) invite.onclick = () => friend().open();
+    const on = (id, fn) => { const b = home.querySelector(id); if (b) b.onclick = fn; };
+    on('#pal', () => friend().invite());
+    on('#back', () => friend().open());
+    on('#seek', () => friend().search());
+    on('#nova', () => setup('nova'));
     const resume = home.querySelector('#resume');
     if (resume) resume.onclick = resumeGame;
     document.querySelector('#main').scrollTop = 0;
@@ -147,16 +162,20 @@ export function createPlay(ui) {
   function setup(id) {
     newToken();
     enter();
-    const bot = botById(id), s = data.settings;
+    const s = data.settings, isNova = id.startsWith('nova');
+    if (isNova) s.novaLevel = id.slice(4) || s.novaLevel || (data.elo.rating >= 1200 ? '2' : '1');
+    let bot = botById(isNova ? 'nova' + s.novaLevel : id);
     const state = settle();
-    openStage(bot.name, `«${bot.says.start}»`, ['Rivales', lobby]);
+    openStage(bot.name, isNova ? 'Yo juego y te voy comentando la partida.' : `«${bot.says.start}»`, ['Rivales', lobby]);
     const preview = () => board.set({ pos: new Pos(START), flipped: s.color === 'b' });
     preview();
     const form = document.createElement('form');
     form.className = 'card setup';
     const seg = (name, title, options, value) => `<fieldset data-name="${name}"><legend>${title}</legend><div class="seg">${options.map(([v, label]) => `<label><input type="radio" name="${name}" id="${name}-${v}" value="${v}" ${v === value ? 'checked' : ''}><span>${label}</span></label>`).join('')}</div></fieldset>`;
     const warn = state && !state.over && costsPoints(data.game);
-    form.innerHTML = `<div class="rival">${face(bot.id)}<div><h3>ELO ${bot.elo}</h3><p>${bot.blurb}</p></div></div>` +
+    form.innerHTML = `<div class="rival">${face(bot.id)}<div><h3 id="strength">ELO ${bot.elo}</h3><p>${bot.blurb}</p></div></div>` +
+      (isNova ? seg('level', 'Qué tan difícil', NOVA.map(n => [n.id.slice(4), n.level]), s.novaLevel) +
+        seg('voice', 'Su voz', [['si', 'Habla en voz alta'], ['no', 'Solo escribe']], s.voice === false ? 'no' : 'si') : '') +
       seg('mode', 'Tipo de partida', [['rated', 'Por puntos'], ['practice', 'Práctica']], s.rated ? 'rated' : 'practice') +
       '<p class="fine" id="explain"></p>' +
       seg('clock', 'Reloj', CLOCKS.map(c => [c.id, c.label]), s.clock) +
@@ -174,6 +193,11 @@ export function createPlay(ui) {
     explain();
     form.onchange = () => {
       Object.assign(s, { rated: form.mode.value === 'rated', clock: form.clock.value, color: form.color.value, coach: form.coach.value === 'si' });
+      if (isNova) {
+        Object.assign(s, { novaLevel: form.level.value, voice: form.voice.value === 'si' });
+        bot = botById('nova' + s.novaLevel);
+        form.querySelector('#strength').textContent = `ELO ${bot.elo}`;
+      }
       save();
       preview();
       explain();
@@ -207,8 +231,22 @@ export function createPlay(ui) {
     const result = () => outcome(game, pos, status);
     const over = () => !!result();
     const left = color => timeLeft(game, pos.turn, color);
+    const bubble = document.querySelector('#bubble');
+    let idle = 0, warned = false, opened = false;
     const outOfTime = () => !!game.clock?.since && left(pos.turn) <= 0;
     openStage(`Contra ${bot.name}`, '', ['Rivales', lobby]);
+    const nova = bot.face !== 'nova' ? null : createNova({
+      level: +bot.id.slice(4),
+      muted: () => data.settings.voice === false,
+      onText: text => { if (!stale(t)) bubble.textContent = text; },
+      onTalk: talking => { if (!stale(t)) top.querySelector('.avatar')?.classList.toggle('talking', talking); },
+    });
+    if (nova) { bubble.hidden = false; bubble.textContent = ''; }
+    // si te quedas pensando mucho, Nova dice algo (una vez por turno)
+    function waitForMove() {
+      clearTimeout(idle);
+      if (nova) idle = setTimeout(() => { if (!stale(t) && !over() && pos.turn === game.color && !feedback?.decide && !document.hidden) nova.idle(); }, 30000);
+    }
 
     // Al volver, el tiempo que pasó no se le cobra al rival
     if (game.clock && !over() && game.moves.length) {
@@ -222,7 +260,7 @@ export function createPlay(ui) {
     bottom.innerHTML = `<span class="avatar mine">${pieceSvg(letter(game.color) + 'k')}</span><span class="who"><strong>Tú <small></small></strong><em></em></span><time></time>`;
 
     function paint() {
-      top.querySelector('em').textContent = quote ? `«${quote}»` : '';
+      top.querySelector('em').textContent = nova ? `Nivel ${bot.level}` : quote ? `«${quote}»` : '';
       bottom.querySelector('small').textContent = data.elo.rating;
       bottom.querySelector('em').textContent = game.rated ? 'Partida por puntos' : 'Práctica';
       for (const [el, color] of [[top, -game.color], [bottom, game.color]]) {
@@ -238,6 +276,7 @@ export function createPlay(ui) {
     function tick() {
       if (stale(t) || over()) return clearInterval(timer);
       if (outOfTime()) return flag();
+      if (nova && !warned && game.clock && pos.turn === game.color && left(game.color) < 20000) { warned = true; nova.lowClock(); }
       paint();
     }
     function startTimer() {
@@ -251,10 +290,12 @@ export function createPlay(ui) {
 
     const refresh = () => ({ sans, status } = replay(game.moves));
 
-    function finish() {
+    function finish(live = true) {
       const o = result();
       if (!o) return;
       clearInterval(timer);
+      clearTimeout(idle);
+      if (nova && live) nova.end(o.winner === 0 ? 'draw' : o.winner === game.color ? 'lose' : 'win');
       freeze(game, pos.turn);
       quote = o.winner === 0 ? bot.says.draw : o.winner === game.color ? bot.says.lose : bot.says.win;
       count(game, o);
@@ -346,10 +387,12 @@ export function createPlay(ui) {
         return nodes;
       }
       const leave = started ? ['Rendirme', () => { asking = true; panelNow(); }] : ['Cancelar partida', () => { data.game = null; save(); lobby(); }];
-      if (game.rated) nodes.push(buttons([leave]));
+      const voice = !nova ? [] : [[data.settings.voice === false ? 'Activar voz' : 'Silenciar voz', () => { data.settings.voice = data.settings.voice === false; hush(); top.querySelector('.avatar')?.classList.remove('talking'); save(); panelNow(); }]];
+      if (game.rated) nodes.push(buttons([...voice, leave]));
       else {
         const played = game.moves.some((_, i) => i % 2 === (game.color > 0 ? 0 : 1));
         nodes.push(buttons([
+          ...voice,
           ['Pista', askHint, false, !mine || busy],
           ...(ai ? [['Preguntar al profe', () => { pauseClock(); feedback = null; panelNow(); panel.prepend(profeAnswer('¿Qué debo mirar ahora en mi partida y qué jugada me recomiendas? Explícame por qué.', facts(pos.fen())).bubble); }, false, !mine || busy]] : []),
           ['Deshacer', takeBack, false, busy || !played],
@@ -381,6 +424,8 @@ export function createPlay(ui) {
     }
     function apply(m) {
       const mover = pos.turn, c = game.clock;
+      const type = Math.abs(pos.b[m.f]);
+      clearTimeout(idle);
       if (c) {
         if (game.moves.length) freeze(game, mover);
         c[letter(mover)] += c.inc;
@@ -394,6 +439,10 @@ export function createPlay(ui) {
       if (over()) finish();
       // En práctica el reloj espera mientras el profe revisa tu jugada
       else if (c) c.since = !game.rated && mover === game.color ? null : Date.now();
+      if (nova && !over()) {
+        opened = nova.opening(sans);
+        if (mover !== game.color) nova.moved({ type, cap: m.cap, castle: !!(m.fl & 6), promo: !!m.pr, check: pos.inCheck(), opened });
+      }
       save();
     }
     function takeBack() {
@@ -412,6 +461,8 @@ export function createPlay(ui) {
       last = lastSquares();
       draw();
       panelNow();
+      nova?.takeback();
+      waitForMove();
     }
     async function askHint() {
       busy = true; pauseClock(); panelNow();
@@ -419,6 +470,7 @@ export function createPlay(ui) {
       if (stale(t) || over()) return;
       busy = false;
       arrows = [[h.u.slice(0, 2), h.u.slice(2, 4)]];
+      nova?.say(`Te doy una pista: ${h.san}.`, true);
       feedback = { kind: 'note', title: `Pista: ${h.san}`, text: h.mate ? '¡Es jaque mate!' : h.cap ? `Se lleva ${h.cap === 'torre' || h.cap === 'dama' ? 'una' : 'un'} ${h.cap}.` : 'Es una jugada segura y útil.' };
       draw(); panelNow();
     }
@@ -446,6 +498,10 @@ export function createPlay(ui) {
       draw(!dragged);
       panelNow();
       const checking = review(before, uci(m), ply, number);
+      if (nova) {
+        const check = pos.inCheck(), known = opened;
+        checking.then(r => { if (r && !stale(t) && !over()) nova.judge(r, { check, opened: known }); });
+      }
       if (!game.coach) {
         busy = false;
         if (!over()) appMove();
@@ -476,12 +532,17 @@ export function createPlay(ui) {
       apply(pos.find(u));
       busy = false;
       draw(true); panelNow();
+      if (!over()) waitForMove();
     }
 
-    if (over()) finish();
+    if (over()) finish(false);
     draw();
     panelNow();
     startTimer();
+    if (nova) {
+      if (over()) bubble.textContent = 'Buena partida. Puedes revisarla o pedirme la revancha.';
+      else { nova.start(game.moves.length); if (pos.turn === game.color) waitForMove(); }
+    }
     if (!over() && pos.turn !== game.color) appMove();
   }
 
@@ -517,5 +578,5 @@ export function createPlay(ui) {
     return state && !state.over ? resumeGame() : lobby();
   }
 
-  return { open, lobby, settle };
+  return { open, lobby, settle, setup };
 }

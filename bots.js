@@ -34,7 +34,14 @@ const LIST = [
 ];
 
 export const BOTS = LIST.map(b => ({ ...b, elo: RATINGS[b.id] }));
-export const botById = id => BOTS.find(b => b.id === id) || BOTS[0];
+
+// Nova, la que habla: juega como Michi, Olga o Águila según el nivel que elijas
+export const NOVA = [['nova1', 'michi', 'Tranquila'], ['nova2', 'olga', 'Difícil'], ['nova3', 'aguila', 'Brígida']].map(([id, like, level]) => ({
+  ...BOTS.find(b => b.id === like), id, face: 'nova', level, name: 'Nova', short: 'Nova',
+  blurb: 'Juega contigo y te va hablando durante la partida.',
+  says: { start: '¿Jugamos? Yo te voy comentando.', win: 'Buena partida.', lose: 'Me ganaste.', draw: 'Tablas.', capture: '', check: '' },
+}));
+export const botById = id => BOTS.find(b => b.id === id) || NOVA.find(b => b.id === id) || BOTS[0];
 
 // Reconstruye la partida y guarda las posiciones por las que pasó
 function replay(moves) {
